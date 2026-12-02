@@ -2,11 +2,12 @@ cmake_minimum_required(VERSION 3.22)
 if(NOT SPHERE_VERSION)
     set(SPHERE_VERSION 1.0.0)
 endif()
+# Mac: build one universal binary (Apple Silicon + Intel). These must be set before project().
+set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "")
+set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
 project(SphereVisualizer VERSION ${SPHERE_VERSION})
 
 set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "")
-set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
 
 include(FetchContent)
 FetchContent_Declare(JUCE

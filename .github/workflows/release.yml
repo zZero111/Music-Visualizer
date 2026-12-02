@@ -72,6 +72,7 @@ jobs:
           build_pkg pkg/au "/Library/Audio/Plug-Ins/Components" com.sphereaudio.spherevisualizer.au
           build_pkg pkg/vst3 "/Library/Audio/Plug-Ins/VST3" com.sphereaudio.spherevisualizer.vst3
           build_pkg pkg/app "/Applications" com.sphereaudio.spherevisualizer.app
+          lipo -archs "$ART/AU/Sphere Visualizer.component/Contents/MacOS/Sphere Visualizer" | grep -q x86_64 # must be universal
           productbuild --synthesize --package pkg/au.pkg --package pkg/vst3.pkg --package pkg/app.pkg pkg/dist.xml
           sed -i '' 's#<installer-gui-script minSpecVersion="1">#<installer-gui-script minSpecVersion="1"><title>Sphere Visualizer</title>#' pkg/dist.xml
           productbuild --distribution pkg/dist.xml --package-path pkg "dist/SphereVisualizer-$SPHERE_VERSION-macOS.pkg"
