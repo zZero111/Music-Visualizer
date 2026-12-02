@@ -41,7 +41,7 @@ Change the look in `web/index.html` and rebuild. The plugin uses the same file.
 
 The release page explains which file each DAW uses and how to get past the unsigned-app warnings.
 
-**Making a new release:** push a version tag (for example `git tag v1.1.0 && git push origin v1.1.0`). `.github/workflows/release.yml` builds every system and publishes the release. Every ordinary push is still built by `build.yml` (downloads under Actions).
+**Making a new release:** change the number in the `VERSION` file (for example `1.0.0` to `1.1.0`) and push to `main`, or edit it right on GitHub. `.github/workflows/release.yml` builds every system, tags `v1.1.0` and publishes the release. You can also run it from Actions → Release → Run workflow. Every ordinary push is still built by `build.yml` (downloads under Actions).
 
 **Build it yourself:** install CMake 3.22+ and a compiler (Visual Studio 2022 on Windows, Xcode on Mac), then:
 

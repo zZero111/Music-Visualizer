@@ -1,9 +1,13 @@
 name: Release
 
-# Push a tag like v1.0.0 to build installers for every system and publish them as a GitHub Release.
+# Change the number in VERSION (e.g. 1.0.0 -> 1.1.0) and push to main: this builds installers for
+# every system, creates the tag v<VERSION> and publishes them as a GitHub Release.
+# It can also be started by hand from the Actions tab (Release -> Run workflow).
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: [VERSION]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -15,7 +19,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Version
         shell: bash
-        run: echo "SPHERE_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+        run: echo "SPHERE_VERSION=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_ENV"
       - name: Install WebView2 SDK
         shell: pwsh
         run: |
@@ -47,7 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Version
-        run: echo "SPHERE_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+        run: echo "SPHERE_VERSION=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_ENV"
       - name: Build
         run: |
           cmake -S plugin -B plugin/build -DCMAKE_BUILD_TYPE=Release -DSPHERE_VERSION=$SPHERE_VERSION
@@ -83,7 +87,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Version
-        run: echo "SPHERE_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+        run: echo "SPHERE_VERSION=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_ENV"
       - name: Dependencies
         run: |
           sudo apt-get update -q
@@ -109,9 +113,14 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { path: dist, pattern: dist-*, merge-multiple: true }
       - name: Release notes
-        run: sed "s/VERSION/${GITHUB_REF_NAME#v}/g" installer/RELEASE_NOTES.md > notes.md
+        run: |
+          V=$(tr -d '[:space:]' < VERSION)
+          echo "SPHERE_VERSION=$V" >> "$GITHUB_ENV"
+          sed "s/VERSION/$V/g" installer/RELEASE_NOTES.md > notes.md
       - uses: softprops/action-gh-release@v2
         with:
-          name: Sphere Visualizer ${{ github.ref_name }}
+          tag_name: v${{ env.SPHERE_VERSION }}
+          target_commitish: ${{ github.sha }}
+          name: Sphere Visualizer v${{ env.SPHERE_VERSION }}
           body_path: notes.md
           files: dist/*
