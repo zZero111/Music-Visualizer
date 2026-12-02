@@ -31,7 +31,17 @@ Change the look in `web/index.html` and rebuild. The plugin uses the same file.
 
 ## Getting the plugin
 
-**Easiest: let GitHub build it.** Push this folder to a GitHub repository. Under **Actions → Build plugin**, open the latest run and download `SphereVisualizer-Windows` or `SphereVisualizer-macOS`.
+**Download the latest release:** https://github.com/zZero111/Music-Visualizer/releases/latest
+
+| Your computer | Download |
+|---|---|
+| Windows | `...-Windows-Setup.exe` (installer) or `...-Windows.zip` |
+| Mac | `...-macOS.pkg` (installer) or `...-macOS.zip` |
+| Linux | `...-Linux.tar.gz` |
+
+The release page explains which file each DAW uses and how to get past the unsigned-app warnings.
+
+**Making a new release:** push a version tag (for example `git tag v1.1.0 && git push origin v1.1.0`). `.github/workflows/release.yml` builds every system and publishes the release. Every ordinary push is still built by `build.yml` (downloads under Actions).
 
 **Build it yourself:** install CMake 3.22+ and a compiler (Visual Studio 2022 on Windows, Xcode on Mac), then:
 
@@ -39,8 +49,6 @@ Change the look in `web/index.html` and rebuild. The plugin uses the same file.
 cmake -S plugin -B plugin/build -DCMAKE_BUILD_TYPE=Release
 cmake --build plugin/build --config Release
 ```
-
-The first configure downloads JUCE, which takes a couple of minutes.
 
 On Windows, install Microsoft's WebView2 SDK once first (in PowerShell):
 
