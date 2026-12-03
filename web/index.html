@@ -928,6 +928,12 @@ const meshSkin = new THREE.Mesh(new THREE.BufferGeometry(), addMat(MESH_V, MESH_
 const meshWire = new THREE.Mesh(new THREE.BufferGeometry(), addMat(MESH_V, MESH_F, { uOpacity: { value: 0 } }, { wireframe: true }));
 const plasma = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.ShaderMaterial({ uniforms: Object.assign({}, U, { uOpacity: { value: 1 } }), vertexShader: PLASMA_V, fragmentShader: PLASMA_F, transparent: true }));
 plasma.renderOrder = -1; ball.add(meshSkin, meshWire, plasma);
+const outline = new THREE.LineSegments(new THREE.BufferGeometry(), addMat(NOISE + `
+varying float vE;
+void main(){ vec3 p = twistP(position); vE = 0.5 + 0.5*snoise(position*3.0 + vec3(0.0, uTime*0.4, 0.0)); gl_Position = projectionMatrix*modelViewMatrix*vec4(p, 1.0); }`,
+  HUE + `uniform vec3 uC1, uC3; uniform float uOpacity, uSpectrum; varying float vE;
+void main(){ vec3 col = max(hueRot(mix(uC3, uC1, vE*0.6), uSpectrum*2.0), 0.0); gl_FragColor = vec4(col, uOpacity); }`, { uOpacity: { value: 0 } }));
+ball.add(outline);
 const shards = new THREE.Mesh(new THREE.BufferGeometry(), addMat(SHARD_V, SHARD_F, { uOpacity: { value: 0.3 } }, { wireframe: true }));
 ball.add(fur, shards);
 
@@ -1015,10 +1021,40 @@ function customMask(N) { // 1 inside the shape, 0 outside; null if nothing usabl
         : (px[o + 3] > 128 && Math.hypot(px[o] - br, px[o + 1] - bg, px[o + 2] - bb) > 60 ? 1 : 0); }
   } else for (let i = 0; i < N * N; i++) m[i] = px[i * 4 + 3] > 110 ? 1 : 0;
   let any = 0; for (let i = 0; i < m.length; i++) any += m[i];
-  return any > 8 ? m : null;
+  if (any <= 8) return null;
+  // smooth 0..1 field for tracing the outline: anti-aliased alpha for icons/text, a lightly blurred mask for images
+  const f = new Float32Array(N * N);
+  if (src.kind !== 'image') for (let i = 0; i < N * N; i++) f[i] = px[i * 4 + 3] / 255;
+  else for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { let t = 0, n = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const xx = x + dx, yy = y + dy; if (xx >= 0 && yy >= 0 && xx < N && yy < N) { t += m[yy * N + xx]; n++; } }
+    f[y * N + x] = t / n; }
+  return { m, f };
 }
-function buildCustomGeo(N, depth) {
-  const m = customMask(N); if (!m) return null;
+// Marching squares: the shape's outline as smooth line segments, then chained into closed loops.
+function traceOutline(f, N, sc) {
+  const W = (x, y) => [(x + 0.5 - N / 2) * sc, -(y + 0.5 - N / 2) * sc], segs = [];
+  const lerp = (x0, y0, v0, x1, y1, v1) => { const t = Math.abs(v1 - v0) < 1e-6 ? 0.5 : (0.5 - v0) / (v1 - v0); return W(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t); };
+  const TABLE = { 1: [[3, 2]], 2: [[2, 1]], 3: [[3, 1]], 4: [[0, 1]], 5: [[3, 0], [2, 1]], 6: [[0, 2]], 7: [[3, 0]], 8: [[3, 0]], 9: [[0, 2]], 10: [[0, 1], [3, 2]], 11: [[0, 1]], 12: [[3, 1]], 13: [[2, 1]], 14: [[3, 2]] };
+  for (let y = 0; y < N - 1; y++) for (let x = 0; x < N - 1; x++) {
+    const a = f[y * N + x], b = f[y * N + x + 1], c = f[(y + 1) * N + x + 1], d = f[(y + 1) * N + x];
+    const k = (a > 0.5 ? 8 : 0) | (b > 0.5 ? 4 : 0) | (c > 0.5 ? 2 : 0) | (d > 0.5 ? 1 : 0); if (!TABLE[k]) continue;
+    const E = [lerp(x, y, a, x + 1, y, b), lerp(x + 1, y, b, x + 1, y + 1, c), lerp(x, y + 1, d, x + 1, y + 1, c), lerp(x, y, a, x, y + 1, d)]; // top, right, bottom, left
+    for (const [p, q] of TABLE[k]) segs.push([E[p], E[q]]);
+  }
+  // chain segments that share end points into loops
+  const key = p => Math.round(p[0] * 1e4) + ',' + Math.round(p[1] * 1e4), ends = new Map(), used = new Uint8Array(segs.length), loops = [];
+  segs.forEach((sg, i) => sg.forEach(p => { const k2 = key(p); if (!ends.has(k2)) ends.set(k2, []); ends.get(k2).push(i); }));
+  for (let i = 0; i < segs.length; i++) {
+    if (used[i]) continue; used[i] = 1;
+    const loop = [segs[i][0], segs[i][1]]; let cur = segs[i][1];
+    for (;;) { const next = (ends.get(key(cur)) || []).find(j => !used[j]); if (next === undefined) break;
+      used[next] = 1; const sg = segs[next]; cur = key(sg[0]) === key(cur) ? sg[1] : sg[0]; loop.push(cur); }
+    if (loop.length >= 10) loops.push(loop);
+  }
+  return { segs, loops };
+}
+function buildCustomGeo(N, depth, withOutline) {
+  const mk = customMask(N); if (!mk) return null; const m = mk.m;
   // distance to the edge (two-pass chamfer) gives a rounded, inflated profile
   const D = new Float32Array(N * N), at = (x, y) => (x < 0 || y < 0 || x >= N || y >= N ? 0 : D[y * N + x]);
   for (let i = 0; i < N * N; i++) D[i] = m[i] ? 1e9 : 0;
@@ -1039,22 +1075,54 @@ function buildCustomGeo(N, depth) {
   if (!idx.length) return null;
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx); geo.computeVertexNormals();
+  if (withOutline) geo.userData.outline = traceOutline(mk.f, N, sc);
   return geo;
 }
-let builtKey = '', fullGeo = null, ribbonD = -1;
+// Ribbons that follow a custom shape's outline: each loop becomes a silky band, layered at slightly different sizes and angles.
+function buildLoopRibbon(loops, r, d) {
+  const rnd = (k => () => (k = (k * 16807) % 2147483647) / 2147483647)(r * 7919 + 101);
+  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler((rnd() - 0.5) * 0.8, (rnd() - 0.5) * 0.8, (rnd() - 0.5) * 0.25));
+  const scale = 0.9 + r * 0.06, W = 0.14 + rnd() * 0.16, zoff = (r - 2.5) * 0.09, nv = [4, 6, 8, 10][d], maxPts = [160, 260, 400, 600][d];
+  const pos = [], nor = [], bin = [], uvs = [], idx = [], v3 = new THREE.Vector3(), n3 = new THREE.Vector3(), b3 = new THREE.Vector3();
+  for (const loop of loops) {
+    const step = Math.max(1, Math.floor(loop.length / maxPts)), pts = loop.filter((_, i) => i % step === 0), M = pts.length; if (M < 6) continue;
+    const base = pos.length / 3;
+    for (let i = 0; i <= M; i++) {
+      const p = pts[i % M], a = pts[(i + M - 1) % M], c = pts[(i + 1) % M]; let tx = c[0] - a[0], ty = c[1] - a[1]; const tl = Math.hypot(tx, ty) || 1; tx /= tl; ty /= tl;
+      for (let j = 0; j <= nv; j++) {
+        const v = j / nv - 0.5;
+        v3.set(p[0] * scale, p[1] * scale, zoff + v * W).applyQuaternion(q); n3.set(ty, -tx, 0).applyQuaternion(q); b3.set(0, 0, 1).applyQuaternion(q);
+        pos.push(v3.x, v3.y, v3.z); nor.push(n3.x, n3.y, n3.z); bin.push(b3.x, b3.y, b3.z); uvs.push(i / M, j / nv);
+      }
+    }
+    for (let i = 0; i < M; i++) for (let j = 0; j < nv; j++) { const a = base + i * (nv + 1) + j, b = a + nv + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+  }
+  if (!idx.length) return null;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('aBin', new THREE.Float32BufferAttribute(bin, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); g.setIndex(idx);
+  return g;
+}
+let builtKey = '', fullGeo = null, ribbonD = -1, ribbonKey = '';
 function rebuildIfNeeded() {
   const s = Math.round(P.shape), d = Math.round(P.density), key = s + ':' + d + (s === CUSTOM ? ':' + customKey() + ':' + UI.cdepth : '');
   if (key === builtKey) return; builtKey = key;
   if (fullGeo) fullGeo.dispose();
   let lodGeo = null;
   if (s === CUSTOM) { const k = UI.custom && UI.custom.kind === 'text' ? 2 : 1; // text needs finer detail
-    fullGeo = buildCustomGeo([64, 96, 128, 176][d] * k, UI.cdepth); lodGeo = fullGeo && buildCustomGeo([22, 28, 36, 44][d] * k, UI.cdepth); }
+    fullGeo = buildCustomGeo([80, 128, 176, 240][d] * k, UI.cdepth, true); lodGeo = fullGeo && buildCustomGeo([22, 28, 36, 44][d] * k, UI.cdepth); }
   if (!fullGeo) fullGeo = buildGeo(s === CUSTOM ? 0 : s, d, 0); // no custom shape yet: show a sphere
   shells.forEach(m => (m.geometry = fullGeo));
   fur.geometry.dispose(); fur.geometry = buildFur(fullGeo, [5000, 10000, 18000, 30000][d]);
   shards.geometry.dispose(); shards.geometry = lodGeo || buildGeo(s === CUSTOM ? 0 : s, d, 1);
   meshSkin.geometry = fullGeo; meshWire.geometry = fullGeo; plasma.geometry = fullGeo;
-  if (ribbonD !== d) { ribbonD = d; ribbons.forEach((m, i) => { m.geometry.dispose(); m.geometry = buildRibbon(i + 1, d); }); }
+  const ol = s === CUSTOM && fullGeo.userData.outline;
+  // custom shapes: a crisp traced outline, tightly stacked glow layers, and ribbons that follow the outline
+  outline.geometry.dispose(); outline.geometry = new THREE.BufferGeometry();
+  if (ol) { const a = new Float32Array(ol.segs.length * 6); ol.segs.forEach((sg, i) => a.set([sg[0][0], sg[0][1], 0, sg[1][0], sg[1][1], 0], i * 6)); outline.geometry.setAttribute('position', new THREE.BufferAttribute(a, 3)); }
+  shells.forEach((m, i) => (m.material.uniforms.uScale.value = ol ? 0.9 + 0.1 * i / (SHELLS - 1) : 0.55 + 0.45 * i / (SHELLS - 1)));
+  const rk = d + ':' + (ol ? key : 'rings');
+  if (ribbonKey !== rk) { ribbonKey = rk; ribbons.forEach((m, i) => { m.geometry.dispose(); m.geometry = (ol && buildLoopRibbon(ol.loops, i, d)) || buildRibbon(i + 1, d); }); }
   U.uMap.value = s === 1 ? 1 : s === 2 ? 2 : 0; U.uFlat.value = s === 5 ? 1 : 0;
 }
 
@@ -1578,6 +1646,7 @@ function step(now, fixedDt) {
   const [mShell, mFur, mLen, mShard, mRib, mMesh, mPlasma] = smix.map((v, j) => (j === 2 ? v : Math.min(v, 2.5)));
   shells.forEach((s, i) => { s.material.uniforms.uOpacity.value = cur.fluff * (0.24 - 0.03 * i) * flat * mShell; s.visible = mShell > 0.01; });
   fur.material.uniforms.uOpacity.value = Math.min(1, cur.spikes * 1.6) * 0.16 * mFur * lw; fur.material.uniforms.uFurLen.value = mLen; fur.visible = cur.spikes > 0.01 && mFur > 0.01;
+  outline.material.uniforms.uOpacity.value = Math.round(P.shape) === CUSTOM ? Math.min(1, 0.55 + cur.glow * 0.15) * lw : 0; outline.visible = Math.round(P.shape) === CUSTOM;
   shards.material.uniforms.uOpacity.value = cur.shards * 0.55 * mShard * lw; shards.visible = cur.shards > 0.01 && mShard > 0.01;
   ribbons.forEach(r => { r.material.uniforms.uOpacity.value = (0.07 + cur.fluff * 0.16) * mRib; r.material.uniforms.uGrid.value = 0.2 + cur.shards; r.visible = mRib > 0.01; });
   meshSkin.material.uniforms.uOpacity.value = cur.fluff * 0.08 * mMesh; meshSkin.visible = mMesh > 0.01;
