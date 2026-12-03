@@ -92,6 +92,12 @@ std::optional<juce::WebBrowserComponent::Resource> SphereAudioProcessorEditor::g
     if (path.contains ("://"))
         path = path.fromFirstOccurrenceOf ("://", false, false).fromFirstOccurrenceOf ("/", true, false);
 
+    if (path.endsWith ("icons.json"))
+    {
+        const auto* d = reinterpret_cast<const std::byte*> (BinaryData::icons_json);
+        return juce::WebBrowserComponent::Resource { { d, d + BinaryData::icons_jsonSize }, "application/json" };
+    }
+
     if (path.endsWith ("mp4-muxer.js"))
     {
         const auto* d = reinterpret_cast<const std::byte*> (BinaryData::mp4muxer_js);

@@ -65,6 +65,13 @@ body.panel-hidden .rack { display: none; }
 .seg { display: grid; grid-template-columns: repeat(var(--n, 3), 1fr); gap: 4px; background: var(--raise); border: 1px solid var(--line); border-radius: 8px; padding: 3px; }
 .seg button { border: 0; background: none; color: var(--dim); border-radius: 6px; padding: 6px 2px; font-size: 12px; cursor: pointer; }
 .seg button[aria-pressed=true] { background: var(--line); color: var(--fg); }
+.icons { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; max-height: 196px; overflow-y: auto; }
+.icons button { aspect-ratio: 1; border: 1px solid var(--line); background: var(--raise); border-radius: 6px; padding: 5px; cursor: pointer; }
+.icons button:hover { border-color: var(--accent); }
+.icons button[aria-pressed=true] { border-color: var(--accent); background: var(--line); }
+.icons svg { width: 100%; height: 100%; fill: var(--fg); display: block; }
+.icons .note { grid-column: 1 / -1; }
+input[type=search] { font: 13px var(--display); color: var(--fg); background: var(--raise); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; width: 100%; }
 .knobs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px 4px; }
 .knob { display: flex; flex-direction: column; align-items: center; gap: 1px; cursor: ns-resize; touch-action: none; user-select: none; -webkit-user-select: none; border-radius: 8px; padding: 2px 0 4px; }
 .knob svg { width: 52px; height: 52px; overflow: visible; }
@@ -181,7 +188,19 @@ body.in-plugin .plugin-only { display: revert !important; }
     <div class="panes">
       <div class="pane" data-pane="shape">
         <section class="sec"><h3>Style mix</h3><div class="seg" id="styles" style="--n:5"></div><div class="knobs" data-group="mix"></div></section>
-        <div class="seg" id="shapes" style="--n:6"></div>
+        <div class="seg" id="shapes" style="--n:4"></div>
+        <section class="sec" id="customSec" hidden>
+          <h3>Custom shape <span id="customName" style="text-transform:none;letter-spacing:0"></span></h3>
+          <input type="search" id="iconQ" placeholder="Search 7,000 icons: heart, skull, rocket..." aria-label="Search icons" autocomplete="off">
+          <div class="icons" id="iconGrid"><p class="note">Loading icons...</p></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+            <label class="btn small" for="shapeImg">Upload image</label><input id="shapeImg" type="file" accept="image/*" hidden>
+            <input type="text" id="shapeText" placeholder="Or type a word" maxlength="16" aria-label="Text shape" style="flex:1;min-width:100px">
+            <button class="btn small" id="shapeTextGo" type="button">Use text</button>
+          </div>
+          <div class="row"><label for="cdepth">Depth</label><input id="cdepth" type="range" min="0" max="1" step="0.01"><output id="cdepthv"></output></div>
+          <p class="note">Your image becomes a puffy 3D shape. Transparent PNGs work best; for other images the background is detected from the edges and cut out.</p>
+        </section>
         <section class="sec"><h3>Form</h3><div class="knobs" data-group="form"></div></section>
         <section class="sec"><h3>Motion &amp; layers</h3><div class="knobs" data-group="motion"></div></section>
         <details><summary>Quality</summary><div>
@@ -259,7 +278,8 @@ const esc = s => String(s).replace(/[<&>"]/g, '');
 
 // ===== Parameter model (must match plugin/Source/PluginProcessor.h) =====
 const STYLES = ['Nova', 'Ribbons', 'Mesh', 'Burst', 'Plasma'];
-const SHAPES = ['Sphere', 'Cube', 'Diamond', 'Torus', 'Knot', 'Plane'];
+const SHAPES = ['Sphere', 'Cube', 'Diamond', 'Torus', 'Knot', 'Plane', 'Custom'];
+const CUSTOM = 6;
 const DENSITY = ['Low', 'Medium', 'High', 'Ultra'];
 const RSCALE = [0.5, 0.75, 1, 1.5];
 const VIS = [
@@ -298,7 +318,7 @@ const mp = (i, k) => P['m' + i + '_' + k];
 
 // Look settings that aren't automatable (saved with the plugin state as JSON)
 const UI = { c1: '#ff3ccf', c2: '#3c7bff', c3: '#ff9a4a', c4: '#05040a', cmode: 0, cspeed: 0.05, transparent: false,
-  logo: null, logoPos: 3, logoSize: 0.16, logoOpacity: 0.9, recFormat: 0, recRes: 1, recFps: 1, recQuality: 1, preset: 'Supernova', cycle: 0 };
+  logo: null, logoPos: 3, logoSize: 0.16, logoOpacity: 0.9, custom: null, cdepth: 0.55, recFormat: 0, recRes: 1, recFps: 1, recQuality: 1, preset: 'Supernova', cycle: 0 };
 
 const PALETTES = [
   ['Supernova', '#ff3ccf', '#3c7bff', '#ff9a4a', '#05040a'], ['Aurora', '#3cf0ff', '#7a5cff', '#b6ff9e', '#04060b'],
@@ -377,7 +397,62 @@ function segFill(id, labels, fn) {
   $(id).addEventListener('click', e => { const b = e.target.closest('button'); if (b) fn(+b.dataset.v); });
 }
 segFill('styles', STYLES, v => { MIXIDS.forEach((id, k) => setParam(id, k === v ? 1 : 0)); });
-segFill('shapes', SHAPES, v => setParam('shape', v));
+// switching to Custom: settings that keep the outline readable (all still adjustable afterwards)
+function customLook() {
+  const look = { shape: CUSTOM, spikes: Math.min(P.spikes, 0.18), shards: Math.min(P.shards, 0.12), tilt: 0, twist: 0, zoom: Math.max(P.zoom, 1.05) };
+  for (const k in look) setParam(k, look[k]);
+  for (let i = 1; i <= NMOD; i++) { const t = VIS[Math.round(mp(i, 'tgt'))]; if (t && (t.id === 'spikes' || t.id === 'shards' || t.id === 'twist') && mp(i, 'amt') > 0.25) setParam('m' + i + '_amt', 0.25); }
+}
+segFill('shapes', SHAPES, v => (v === CUSTOM && Math.round(P.shape) !== CUSTOM ? customLook() : setParam('shape', v)));
+let ICONS = null, iconsLoading = null, iconTimer = 0;
+const SUGGEST = ['heart', 'star', 'skull', 'lightning-bolt', 'music-note', 'fire', 'diamond-stone', 'crown', 'rocket', 'butterfly', 'cat', 'flower', 'alien', 'ghost', 'headphones', 'guitar-electric', 'atom', 'infinity', 'yin-yang', 'moon-waning-crescent', 'spider', 'snowflake', 'eye', 'paw', 'skull-crossbones', 'cards-heart', 'emoticon-devil', 'shield', 'leaf', 'flash', 'controller', 'microphone'];
+function loadIcons() {
+  if (iconsLoading) return iconsLoading;
+  iconsLoading = fetch('icons.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(j => { ICONS = j; showIcons(); })
+    .catch(() => { $('iconGrid').innerHTML = '<p class="note">The icon library could not be loaded. You can still upload an image or type text.</p>'; });
+  return iconsLoading;
+}
+function searchIcons(q) {
+  q = q.trim().toLowerCase();
+  if (!q) return SUGGEST.map(n => ICONS.find(i => i[0] === n)).filter(Boolean);
+  const words = q.split(/\s+/), dashed = words.join('-'), hits = [];
+  for (const ic of ICONS) {
+    const hay = ic[0].replace(/-/g, ' ') + ' ' + ic[1];
+    if (!words.every(w => hay.includes(w))) continue;
+    const score = ic[0] === dashed ? 0 : ic[0].startsWith(dashed) ? 1 : ic[0].includes(words[0]) ? 2 : 3;
+    hits.push([score, ic[0].length, ic]);
+  }
+  hits.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  return hits.slice(0, 96).map(h => h[2]);
+}
+function showIcons() {
+  if (!ICONS) return;
+  const list = searchIcons($('iconQ').value);
+  $('iconGrid').innerHTML = list.map(i => `<button type="button" data-n="${i[0]}" title="${i[0].replace(/-/g, ' ')}" aria-label="${i[0].replace(/-/g, ' ')}"><svg viewBox="0 0 24 24"><path d="${i[2]}"/></svg></button>`).join('')
+    || '<p class="note">No icons match. Try a simpler word, upload an image, or type text below.</p>';
+  render();
+}
+function setCustom(src) {
+  UI.custom = src; saveUI();
+  if (Math.round(P.shape) !== CUSTOM) customLook(); else render();
+  setStatus('Shape: ' + (src.kind === 'text' ? '"' + src.text + '"' : src.name.replace(/-/g, ' ')));
+}
+$('iconQ').addEventListener('input', () => { clearTimeout(iconTimer); iconTimer = setTimeout(showIcons, 120); });
+$('iconGrid').addEventListener('click', e => { const b = e.target.closest('button'); if (!b || !ICONS) return; const ic = ICONS.find(i => i[0] === b.dataset.n); if (ic) setCustom({ kind: 'icon', name: ic[0], d: ic[2] }); });
+$('shapeImg').addEventListener('change', e => {
+  const f = e.target.files[0]; if (!f) return;
+  const img = new Image();
+  img.onload = () => { const k = Math.min(1, 320 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(img.src); setCustom({ kind: 'image', name: f.name, img: c.toDataURL('image/png') }); };
+  img.onerror = () => setStatus('That image could not be opened. Try PNG, JPG or SVG.');
+  img.src = URL.createObjectURL(f); e.target.value = '';
+});
+const useText = () => { const t = $('shapeText').value.trim(); if (t) setCustom({ kind: 'text', text: t.slice(0, 16), name: t }); };
+$('shapeTextGo').addEventListener('click', useText);
+$('shapeText').addEventListener('keydown', e => { if (e.key === 'Enter') useText(); });
+$('cdepth').addEventListener('change', e => setUI('cdepth', +e.target.value));
+$('cdepth').addEventListener('input', e => { $('cdepthv').textContent = Math.round(e.target.value * 100) + '%'; });
 segFill('density', DENSITY, v => setParam('density', v));
 segFill('rscale', RSCALE.map(s => s * 100 + '%'), v => setParam('rscale', v));
 segFill('rformat', ['16:9', '9:16', '1:1'], v => setUI('recFormat', v));
@@ -597,7 +672,7 @@ function saveUserPresets() {
 }
 $('usave').addEventListener('click', () => {
   const name = ($('uname').value || '').trim() || 'My preset ' + (userPresets.length + 1);
-  const ui = { c1: UI.c1, c2: UI.c2, c3: UI.c3, c4: UI.c4, cmode: UI.cmode, cspeed: UI.cspeed };
+  const ui = { c1: UI.c1, c2: UI.c2, c3: UI.c3, c4: UI.c4, cmode: UI.cmode, cspeed: UI.cspeed, custom: UI.custom, cdepth: UI.cdepth };
   userPresets = userPresets.filter(p => p.name !== name).concat({ name, P: { ...P }, ui });
   UI.preset = name; saveUserPresets(); saveUI(); $('uname').value = ''; render(); setStatus('Saved preset ' + name + '.');
 });
@@ -648,6 +723,11 @@ function render() {
   $('ulist').innerHTML = userPresets.map((p, i) => `<div><button class="btn small" type="button" data-i="${i}">${esc(p.name)}</button><button class="btn small" type="button" data-i="${i}" data-act="del" aria-label="Delete ${esc(p.name)}">Delete</button></div>`).join('') || '<p class="note">Nothing saved yet. Name your current look above and press Save.</p>';
   document.documentElement.style.setProperty('--accent', UI.c1);
   layoutLogo();
+  $('customSec').hidden = Math.round(P.shape) !== CUSTOM;
+  $('customName').textContent = UI.custom ? '\u00b7 ' + (UI.custom.kind === 'text' ? '"' + UI.custom.text + '"' : UI.custom.name) : '\u00b7 pick one below';
+  if (document.activeElement !== $('cdepth')) $('cdepth').value = UI.cdepth; $('cdepthv').textContent = Math.round(UI.cdepth * 100) + '%';
+  document.querySelectorAll('#iconGrid button').forEach(b => b.setAttribute('aria-pressed', !!UI.custom && UI.custom.kind === 'icon' && UI.custom.name === b.dataset.n));
+  if (Math.round(P.shape) === CUSTOM) { loadIcons(); ensureCustomImage(); }
   if (sceneReady) rebuildIfNeeded();
 }
 
@@ -895,15 +975,84 @@ function buildFur(src, count) {
   g.setAttribute('aT', new THREE.BufferAttribute(t, 1)); g.setAttribute('aRand', new THREE.BufferAttribute(r, 1));
   return g;
 }
+// ----- custom shape: icon, image or text -> silhouette mask -> inflated 3D surface -----
+let customImgEl = null, customImgSrc = null;
+function ensureCustomImage() {
+  const c = UI.custom; if (!c || c.kind !== 'image' || customImgSrc === c.img) return;
+  customImgSrc = c.img; const im = new Image();
+  im.onload = () => { customImgEl = im; builtKey = ''; rebuildIfNeeded(); };
+  im.src = c.img;
+}
+const customKey = () => { const c = UI.custom; return !c ? 'none' : c.kind + ':' + (c.kind === 'icon' ? c.name : c.kind === 'text' ? c.text : c.img.length + c.img.slice(-40)); };
+function customMask(N) { // 1 inside the shape, 0 outside; null if nothing usable yet
+  const src = UI.custom; if (!src) return null;
+  const cv = document.createElement('canvas'); cv.width = cv.height = N;
+  const g = cv.getContext('2d', { willReadFrequently: true }), pad = N * 0.06, box = N - 2 * pad;
+  g.fillStyle = '#fff';
+  if (src.kind === 'icon') { g.translate(pad, pad); g.scale(box / 24, box / 24); g.fill(new Path2D(src.d)); }
+  else if (src.kind === 'text') {
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    const lines = src.text.trim().split(/\s+/), font = f => '900 ' + f + 'px "Space Grotesk", "Arial Black", Impact, sans-serif';
+    g.font = font(100); const widest = Math.max(...lines.map(l => g.measureText(l).width));
+    const fs = Math.min(box / lines.length / 1.05, 100 * box / Math.max(1, widest)); g.font = font(fs);
+    lines.forEach((l, i) => g.fillText(l, N / 2, N / 2 + (i - (lines.length - 1) / 2) * fs * 1.02 + fs * 0.04));
+  } else {
+    if (!customImgEl || customImgSrc !== src.img) return null;
+    const k = box / Math.max(customImgEl.width, customImgEl.height), w = customImgEl.width * k, h = customImgEl.height * k;
+    g.drawImage(customImgEl, (N - w) / 2, (N - h) / 2, w, h);
+  }
+  const px = g.getImageData(0, 0, N, N).data, m = new Uint8Array(N * N);
+  if (src.kind === 'image') {
+    // the fitted image rectangle; transparency or the border colour there tells us what is background
+    const k = box / Math.max(customImgEl.width, customImgEl.height), x0 = Math.ceil((N - customImgEl.width * k) / 2), y0 = Math.ceil((N - customImgEl.height * k) / 2), x1 = N - 1 - x0, y1 = N - 1 - y0;
+    let see = 0; for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (px[(y * N + x) * 4 + 3] < 200) see++;
+    const hasAlpha = see > (x1 - x0 + 1) * (y1 - y0 + 1) * 0.05;
+    let br = 0, bg = 0, bb = 0, bn = 0; const add = (x, y) => { const o = (y * N + x) * 4; br += px[o]; bg += px[o + 1]; bb += px[o + 2]; bn++; };
+    for (let x = x0; x <= x1; x++) { add(x, y0); add(x, y1); } for (let y = y0; y <= y1; y++) { add(x0, y); add(x1, y); }
+    br /= bn; bg /= bn; bb /= bn;
+    for (let i = 0; i < N * N; i++) { const o = i * 4;
+      m[i] = hasAlpha ? (px[o + 3] > 128 ? 1 : 0)
+        : (px[o + 3] > 128 && Math.hypot(px[o] - br, px[o + 1] - bg, px[o + 2] - bb) > 60 ? 1 : 0); }
+  } else for (let i = 0; i < N * N; i++) m[i] = px[i * 4 + 3] > 110 ? 1 : 0;
+  let any = 0; for (let i = 0; i < m.length; i++) any += m[i];
+  return any > 8 ? m : null;
+}
+function buildCustomGeo(N, depth) {
+  const m = customMask(N); if (!m) return null;
+  // distance to the edge (two-pass chamfer) gives a rounded, inflated profile
+  const D = new Float32Array(N * N), at = (x, y) => (x < 0 || y < 0 || x >= N || y >= N ? 0 : D[y * N + x]);
+  for (let i = 0; i < N * N; i++) D[i] = m[i] ? 1e9 : 0;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const i = y * N + x; if (m[i]) D[i] = Math.min(D[i], at(x - 1, y) + 1, at(x, y - 1) + 1, at(x - 1, y - 1) + 1.414, at(x + 1, y - 1) + 1.414); }
+  for (let y = N - 1; y >= 0; y--) for (let x = N - 1; x >= 0; x--) { const i = y * N + x; if (m[i]) D[i] = Math.min(D[i], at(x + 1, y) + 1, at(x, y + 1) + 1, at(x + 1, y + 1) + 1.414, at(x - 1, y + 1) + 1.414); }
+  let maxD = 1; for (let i = 0; i < N * N; i++) maxD = Math.max(maxD, D[i]);
+  const sc = 2.6 / N, pos = [], idF = new Int32Array(N * N).fill(-1), idB = new Int32Array(N * N).fill(-1);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const i = y * N + x; if (!m[i]) continue;
+    const z = (0.04 + depth * 0.75) * Math.sqrt(D[i] / maxD), px = (x + 0.5 - N / 2) * sc, py = -(y + 0.5 - N / 2) * sc;
+    idF[i] = pos.length / 3; pos.push(px, py, z); idB[i] = pos.length / 3; pos.push(px, py, -z); }
+  const idx = [];
+  for (let y = 0; y < N - 1; y++) for (let x = 0; x < N - 1; x++) {
+    const a = y * N + x, b = a + 1, c = a + N, d = c + 1;
+    if (!(m[a] && m[b] && m[c] && m[d])) continue;
+    idx.push(idF[a], idF[c], idF[b], idF[b], idF[c], idF[d]);
+    idx.push(idB[a], idB[b], idB[c], idB[b], idB[d], idB[c]);
+  }
+  if (!idx.length) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx); geo.computeVertexNormals();
+  return geo;
+}
 let builtKey = '', fullGeo = null, ribbonD = -1;
 function rebuildIfNeeded() {
-  const s = Math.round(P.shape), d = Math.round(P.density), key = s + ':' + d;
+  const s = Math.round(P.shape), d = Math.round(P.density), key = s + ':' + d + (s === CUSTOM ? ':' + customKey() + ':' + UI.cdepth : '');
   if (key === builtKey) return; builtKey = key;
   if (fullGeo) fullGeo.dispose();
-  fullGeo = buildGeo(s, d, 0);
+  let lodGeo = null;
+  if (s === CUSTOM) { const k = UI.custom && UI.custom.kind === 'text' ? 2 : 1; // text needs finer detail
+    fullGeo = buildCustomGeo([64, 96, 128, 176][d] * k, UI.cdepth); lodGeo = fullGeo && buildCustomGeo([22, 28, 36, 44][d] * k, UI.cdepth); }
+  if (!fullGeo) fullGeo = buildGeo(s === CUSTOM ? 0 : s, d, 0); // no custom shape yet: show a sphere
   shells.forEach(m => (m.geometry = fullGeo));
   fur.geometry.dispose(); fur.geometry = buildFur(fullGeo, [5000, 10000, 18000, 30000][d]);
-  shards.geometry.dispose(); shards.geometry = buildGeo(s, d, 1);
+  shards.geometry.dispose(); shards.geometry = lodGeo || buildGeo(s === CUSTOM ? 0 : s, d, 1);
   meshSkin.geometry = fullGeo; meshWire.geometry = fullGeo; plasma.geometry = fullGeo;
   if (ribbonD !== d) { ribbonD = d; ribbons.forEach((m, i) => { m.geometry.dispose(); m.geometry = buildRibbon(i + 1, d); }); }
   U.uMap.value = s === 1 ? 1 : s === 2 ? 2 : 0; U.uFlat.value = s === 5 ? 1 : 0;
@@ -1418,8 +1567,8 @@ function step(now, fixedDt) {
   const hue = cur.hue + (UI.cmode === 1 ? cycleHue : 0) + (UI.cmode === 3 ? loud * 0.8 : 0);
   const m = reduce ? 0.3 : 1;
   flowT += dt * cur.flow * m; spin += dt * cur.spin * m;
-  ball.scale.setScalar(cur.zoom); ball.rotation.y = spin; ball.rotation.x = cur.tilt + Math.sin(time * 0.2) * 0.1 * m;
-  U.uTime.value = flowT; U.uDisp.value = cur.disp; U.uFreq.value = cur.detail; U.uTwist.value = cur.twist; U.uSpikes.value = cur.spikes;
+  ball.scale.setScalar(cur.zoom); ball.rotation.y = Math.round(P.shape) === CUSTOM ? Math.sin(spin * 0.6) * 0.65 : spin; // custom shapes rock instead of turning edge-on ball.rotation.x = cur.tilt + Math.sin(time * 0.2) * 0.1 * m;
+  U.uTime.value = flowT; U.uDisp.value = cur.disp * (Math.round(P.shape) === CUSTOM ? 0.3 : 1); // keep custom outlines readable U.uFreq.value = cur.detail; U.uTwist.value = cur.twist; U.uSpikes.value = cur.spikes;
   const flat = P.shape === 5 ? 0.5 : 1;
   for (let j = 0; j < smix.length; j++) smix[j] = 0;
   let furW = 0, lenW = 0;

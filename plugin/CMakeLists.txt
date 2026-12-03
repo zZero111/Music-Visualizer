@@ -68,6 +68,7 @@ juce_add_plugin(SphereVisualizer
 
 juce_add_binary_data(SphereAssets SOURCES
     ../web/index.html
+    ../web/icons.json
     Resources/three.min.js
     Resources/mp4-muxer.js)
 

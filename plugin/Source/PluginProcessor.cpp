@@ -48,7 +48,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout SphereAudioProcessor::create
         layout.add (std::make_unique<AudioParameterFloat> (ParameterID { v.id, 1 }, v.name, NormalisableRange<float> (v.min, v.max), v.def));
     }
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "shape", 1 }, "Shape",
-                    StringArray { "Sphere", "Cube", "Diamond", "Torus", "Knot", "Plane" }, 0));
+                    StringArray { "Sphere", "Cube", "Diamond", "Torus", "Knot", "Plane", "Custom" }, 0));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "density", 1 }, "Mesh Density",
                     StringArray { "Low", "Medium", "High", "Ultra" }, 2));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "rscale", 1 }, "Render Scale",
